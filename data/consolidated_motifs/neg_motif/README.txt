@@ -1,4 +1,4 @@
-- Used `modisco_to_pfm.py` to extract modisco counts motifs in `pfms/` with at least 50 seqlets (I think) [~/oak/projects/retina_Howard/models/20220202_bpnet/fold0/modisco/].
+- Used `modisco_to_pfm.py` to extract modisco counts motifs in `pfms/` with at least 50 seqlets [~/oak/projects/retina_Howard/models/20220202_bpnet/fold0/modisco/].
 - `(for x in `ls pfms/*` ; do printf ">$x\n" ; cat $x ; done) | sed "s/\//_/" > ../modisco.counts.pfm`
 - Clustered using gimme cluster.
 - `python pfms_to_meme.py -i gimme_cluster_0.999/clustered_motifs.pfm -o meme/`
