@@ -1,0 +1,125 @@
+module load gcc/12.4.0
+ml cuda/11.2.0
+ml cudnn/8.1
+nvidia-smi
+
+export PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python
+python
+
+import tensorflow as tf
+import numpy as np
+import matplotlib.pyplot as plt
+import pandas as pd
+import pyfaidx
+from collections import Counter, defaultdict, OrderedDict
+from modisco.visualization import viz_sequence
+import logomaker
+from copy import deepcopy
+from tqdm import tqdm
+from matplotlib.patches import Rectangle
+import pyBigWig
+
+import sys
+sys.path.append("/oak/stanford/scg/lab_suiwang/seankw/BPNet/retina-models/src/")
+from utils.loss import multinomial_nll
+from utils import one_hot
+from utils.data_utils import load_test_data, get_seq, get_cts
+from utils.shap_utils import shuffle_several_times, combine_mult_and_diffref
+from utils.metrics import softmax 
+
+import shap
+import glob
+tf.compat.v1.disable_eager_execution()
+
+import scipy.stats
+import joblib
+
+import matplotlib as mpl
+mpl.rcParams['pdf.fonttype'] = 42
+mpl.rcParams['ps.fonttype'] = 42
+
+import os
+os.environ["CUDA_DEVICE_ORDER"]="PCI_BUS_ID"   
+os.environ["CUDA_VISIBLE_DEVICES"]="0"
+
+def get_profile(output):
+    prof, cts = output
+    return softmax(prof)*(np.exp(cts)-1)
+
+hg38 = pyfaidx.Fasta("/oak/stanford/scg/lab_suiwang/seankw/genomes/hg38/GRCh38_no_alt_analysis_set_GCA_000001405.15.fasta")
+
+models = defaultdict(dict)
+ctypes = []
+FOLDS = 5
+
+with tf.keras.utils.CustomObjectScope({'multinomial_nll':multinomial_nll, 'tf':tf}):
+    for x in glob.glob("/scratch/users/seankw/retina_models/fold0/*.h5"):
+        ctype = x.split("/")[-1].split(".")[0]
+        ctypes.append(ctype)
+        print(ctype)
+        
+        for i in range(FOLDS):
+            models[ctype][i] = tf.keras.models.load_model(x.replace("fold0", "fold" + str(i)))
+
+len(ctypes)
+
+INP_LEN = models[ctypes[0]][0].input_shape[1]
+OUT_LEN = models[ctypes[0]][0].output_shape[0][1]
+
+PRED_FOLDS = [0,1,2,3,4]
+
+INP_LEN, OUT_LEN
+
+peak_preds = joblib.load("/oak/stanford/scg/lab_suiwang/seankw/BPNet/retina-models/data/peak_preds.joblib")
+peak_preds.keys()
+
+bg_seqs = joblib.load("/oak/stanford/scg/lab_suiwang/seankw/BPNet/bg/retina_bg_seqs.joblib")
+
+
+# After loading models (replaces Choose candidates)
+
+seq = "gggcagagcgcacatcgcccacagtccccgagaagttggggggaggggtcggcaattgaaccggtgcctagagaaggtggcgcggggtaaactgggaaagtgatgtcgtgtactggctccgcctttttcccgagggtgggggagaaccgtatataagtgcagtagtcgccgtgaacgttctttttcgcaacgggtttgccgccagaacacag".upper()          # paste between the quotes, one line
+candidates = one_hot.dna_to_one_hot([seq]); print(candidates.shape, len(seq))
+
+model_count_explainers = defaultdict(dict)
+
+# explainers
+for x in ctypes:
+    for i in range(FOLDS):
+        model_count_explainers[x][i] = shap.explainers.deep.TFDeepExplainer(
+                (models[x][i].input,
+                 tf.reduce_sum(models[x][i].outputs[1], axis=-1)),
+                shuffle_several_times,
+                combine_mult_and_diffref=combine_mult_and_diffref)
+
+preds = defaultdict(lambda : defaultdict(dict))
+
+for idx, cand in enumerate(tqdm(candidates)):
+    seqs_w_cand = bg_seqs.copy()
+    seqs_w_cand[:, INP_LEN//2 - candidates.shape[1]//2:INP_LEN//2 + candidates.shape[1]//2] = cand
+    
+    for m in models:
+        for fold in PRED_FOLDS:
+            preds[idx][m][fold] = models[m][fold].predict(seqs_w_cand)
+
+preds_quants = defaultdict(lambda : defaultdict(dict))
+for idx in range(len(candidates)):
+    for m in models:
+        for fold in PRED_FOLDS:
+            preds_quants[idx][m][fold] = np.mean([np.mean(peak_preds[m] < x) for x in preds[idx][m][fold][1]])
+
+preds_quants_fold_avg = defaultdict(lambda : dict())
+for idx in range(len(candidates)):
+    for m in models:
+        preds_quants_fold_avg[idx][m] = np.mean(list(preds_quants[idx][m].values()))
+
+preds_quants_df = OrderedDict({'seq':one_hot.one_hot_to_dna(candidates)})
+
+for fold in PRED_FOLDS:
+    for m in models:
+        preds_quants_df[f"{m}_fold_{fold}"] = [preds_quants[i][m][fold] for i in range(len(preds_quants))]
+
+preds_quants_df = pd.DataFrame(preds_quants_df)
+preds_quants_df.head()
+
+preds_quants_df.to_csv("/oak/stanford/scg/lab_suiwang/seankw/AAV/inSilicoAnalysis/EFS_ubiquitous.tsv", sep='\t', index=False)
