@@ -1,6 +1,6 @@
 <h1>Deep learning-guided design of cell type-specific AAV promoters</h1>
 
-Code contributed by [suragnair](https://github.com/suragnair) / [kundajelab](https://github.com/kundajelab), additional annotations from seankwang.  
+Code contributed by [suragnair](https://github.com/suragnair) / [kundajelab](https://github.com/kundajelab).    
 Paper: https://www.biorxiv.org/content/10.64898/2026.01.13.699371v1
 
 Uses models trained here: https://github.com/kundajelab/retina-models, available here: https://doi.org/10.5281/zenodo.6330052, associated with https://doi.org/10.1016/j.xgen.2022.100164. See [this](src/20220503_design/out/v1/README.txt) for an overview of how enhancers were designed to target Retinal Ganglion Cells and Horizontal Cells.
